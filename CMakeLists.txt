@@ -41,9 +41,8 @@ install(
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
 )
 install(
-    FILES assets/icons/xsap.png
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/48x48/apps
-    RENAME org.tianwang.xsap.png
+    DIRECTORY assets/icons/hicolor/
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor
 )
 
 add_custom_command(TARGET xsap POST_BUILD
