@@ -98,6 +98,13 @@ struct TrackOpenOptions {
 std::optional<core::WaveInfo> probeWavFile(const std::filesystem::path& path);
 std::string wavFormatError(const std::filesystem::path& path, const core::WaveInfo& info);
 
+// Time positions are shown as hh:mm:ss.mmm, truncated to whole milliseconds so
+// a position never reads later than it is; a zero rate means 8 kHz. They are
+// typed back in a shortened form: "5.35" is 5.35 s, "2:5.45" is 2 min 5.45 s
+// and "1:02:05.450" is the full form. Only the last field may have a fraction.
+std::string formatTimePosition(int64_t samples, unsigned int sampleRate);
+std::optional<double> parseTimePosition(const std::string& text);
+
 class Track {
 public:
     Track() = default;

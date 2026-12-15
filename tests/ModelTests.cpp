@@ -1329,6 +1329,34 @@ void testSaveKeepsOriginalOnFailure(const std::filesystem::path& directory)
  * stderr; use ctest --output-on-failure to see it.
  *
  *****************************************************************************/
+/*****************************************************************************
+ * testTimePosition
+ *
+ * Time positions are typed in a shortened form and shown truncated to whole
+ * milliseconds; a mistyped field must be rejected, not carried over.
+ *
+ *****************************************************************************/
+void testTimePosition()
+{
+    const auto near = [](std::optional<double> value, double expected) {
+        return value.has_value() && std::fabs(*value - expected) < 1e-9;
+    };
+    require(near(xsap::parseTimePosition("5.35"), 5.35), "seconds only");
+    require(near(xsap::parseTimePosition(" 2:5.45 "), 125.45), "minutes and seconds");
+    require(near(xsap::parseTimePosition("1:02:05.450"), 3725.45), "full form");
+    require(near(xsap::parseTimePosition("90"), 90.0), "leading field may exceed 60");
+    for (const char* bad : {"", ":", "1:", "1.5:2", "1:60", "1:2:3:4", "abc", "1 2", "-1", "."}) {
+        require(!xsap::parseTimePosition(bad).has_value(),
+                std::string("rejects '") + bad + "'");
+    }
+
+    require(xsap::formatTimePosition(0, 16000) == "00:00:00.000", "format zero");
+    require(xsap::formatTimePosition(16000 * 3725 + 7999, 16000) == "01:02:05.499",
+            "format truncates to milliseconds");
+    require(xsap::formatTimePosition(8000, 0) == "00:00:01.000", "zero rate means 8 kHz");
+    require(xsap::formatTimePosition(-5, 8000) == "00:00:00.000", "negative clamps to zero");
+}
+
 int main()
 {
     const auto directory =
@@ -1359,6 +1387,7 @@ int main()
         testParameterFileNames();
         testParameterFramesAreUnlimited(directory);
         testSaveKeepsOriginalOnFailure(directory);
+        testTimePosition();
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';
         std::filesystem::remove_all(directory, error);

@@ -329,29 +329,6 @@ std::string formatTime(std::size_t samples, unsigned int sampleRate)
 }
 
 /*****************************************************************************
- * formatPanelTime
- *
- * Formats a sample index as the fixed time stamp shown in the frame header.
- * Raw files fall back to the historical 8 kHz panel convention.
- *
- *****************************************************************************/
-std::string formatPanelTime(int64_t samples, unsigned int sampleRate)
-{
-    if (sampleRate == 0U) {
-        sampleRate = 8000U;
-    }
-    const int64_t milliseconds = samples * 1000 / static_cast<int64_t>(sampleRate);
-    const int64_t hours = milliseconds / 3600000;
-    const int64_t minutes = (milliseconds / 60000) % 60;
-    const int64_t seconds = (milliseconds / 1000) % 60;
-    const int64_t remainder = milliseconds % 1000;
-    std::ostringstream stream;
-    stream << std::setfill('0') << std::setw(2) << hours << ':' << std::setw(2) << minutes
-           << ':' << std::setw(2) << seconds << '.' << std::setw(3) << remainder;
-    return stream.str();
-}
-
-/*****************************************************************************
  * setSource
  *
  * Converts the small HTML-style colour strings used by the UI into Cairo
@@ -1300,6 +1277,8 @@ private:
         addAction("frame-length-down", [this] { showFrameLength(false); });
         addAction("goto-up", [this] { showGoto(true); });
         addAction("goto-down", [this] { showGoto(false); });
+        addAction("goto-time-up", [this] { showGotoTime(true); });
+        addAction("goto-time-down", [this] { showGotoTime(false); });
         addAction("visible-up", [this] { showVisibleFrames(true); });
         addAction("visible-down", [this] { showVisibleFrames(false); });
         addAction("pages-up", [this] { showFrameSkip(true); });
@@ -1628,6 +1607,7 @@ private:
         addMenu(*bar, "_Up", {
                                  {"_Frame Length", "frame-length-up", "", "", "", false},
                                  {"_Goto Frame", "goto-up", "", "", "", false},
+                                 {"Goto _Time Position", "goto-time-up", "", "", "", false},
                                  {"_Number of Frames", "visible-up", "", "", "", false},
                                  {"_Limit", "limits-up", "", "", "", false},
                                  {"_Page Numbers", "pages-up", "", "", "", false},
@@ -1635,6 +1615,7 @@ private:
         addMenu(*bar, "_Down", {
                                    {"_Frame Length", "frame-length-down", "", "", "", false},
                                    {"_Goto Frame", "goto-down", "", "", "", false},
+                                   {"Goto _Time Position", "goto-time-down", "", "", "", false},
                                    {"_Number of Frames", "visible-down", "", "", "", false},
                                    {"_Limit", "limits-down", "", "", "", false},
                                    {"_Page Numbers", "pages-down", "", "", "", false},
@@ -1859,9 +1840,9 @@ private:
             label.set_ellipsize(Pango::EllipsizeMode::END);
             label.set_hexpand(false);
         };
-        // Wide enough for the longest of the three readouts, which is the
-        // spectrogram's " (00:00:01.234, 21094 Hz)".
-        fixPaneWidth(*statusLabel_, 26);
+        // Wide enough for the longest usual readout, a waveform one with its
+        // time: " (16000, -32768)  00:00:01.234".
+        fixPaneWidth(*statusLabel_, 34);
         fixPaneWidth(*fileLabel_, 15);
         fixPaneWidth(*cursorLabel_, 15);
         fixPaneWidth(*playbackLabel_, 12);
@@ -3079,8 +3060,10 @@ private:
             "Up arrow / Down arrow\tOne screen back or forward\n"
             "Page Up / Page Down\tBack or forward by the frame skip\n"
             "Home / End\tStart or end of the longest file\n"
-            "The **Up** and **Down** menus set each panel's Frame Length, Goto Frame, Number of Frames (the frames "
-            "on screen), amplitude Limit and Page Numbers.\n"
+            "The **Up** and **Down** menus set each panel's Frame Length, Goto Frame, Goto Time Position, Number "
+            "of Frames (the frames on screen), amplitude Limit and Page Numbers.\n"
+            "Goto Time Position takes hh:mm:ss.mmm or a shorter form: 5.35 is 5.35 s and 2:5.45 is 00:02:05.450. "
+            "Like the times on the panel's frame line, it uses the sampling rate of the panel's first waveform file.\n"
 
             "## Marking and saving\n"
             "Right-click a waveform twice to mark a range; right-click a third time to clear it. **Save As** (F2) "
@@ -3101,8 +3084,9 @@ private:
             "In FFT Amplitude mode, a view of 1024 samples or fewer is a line spectrum, level against frequency. "
             "Raising Number of Frames lengthens the analysis window for finer frequency detail. A longer view "
             "becomes a spectrogram, frequency against time, with a mark shown as white lines at its edges.\n"
-            "The status bar reads (sample, amplitude) on a waveform, (Hz, dB) on a spectrum and (time, Hz) on a "
-            "spectrogram. The contrast and colour map are remembered for the next start.\n"
+            "The status bar reads (sample, amplitude) and the time from the start of the file on a waveform, "
+            "(Hz, dB) on a spectrum and (time, Hz) on a spectrogram. The contrast and colour map are remembered "
+            "for the next start.\n"
 
             "## Shortcut keys\n"
             "### Files\n"
@@ -3408,6 +3392,66 @@ private:
                       }
                       setStatus("Frame position updated.");
                       redraw();
+                      return std::optional<std::string>();
+                  });
+    }
+
+    /*****************************************************************************
+     * showGotoTime
+     *
+     * Prompts for a time position and starts the panel at the frame holding
+     * it. Time follows the same rate as the panel's frame header.
+     *
+     *****************************************************************************/
+    void showGotoTime(bool upper)
+    {
+        const Panel& source = panel(upper);
+        if (source.openTrackCount() == 0 || source.frameLength() == 0) {
+            return;
+        }
+        const unsigned int rate = panelSampleRate(source);
+        const std::string current = formatTimePosition(
+            static_cast<int64_t>(source.frameBegin() * source.frameLength()), rate);
+        showInput(std::string(upper ? "Upper" : "Down") + " goto time position",
+                  "Time position at " + std::to_string(rate) +
+                      " Hz (hh:mm:ss.mmm, e.g. 5.35 or 2:05.45):",
+                  current,
+                  [this, upper, rate](const std::string& text) {
+                      const auto seconds = parseTimePosition(text);
+                      if (!seconds.has_value()) {
+                          return std::optional<std::string>(
+                              "Please enter a time as hh:mm:ss.mmm, mm:ss.mmm or seconds, "
+                              "e.g. 1:02:05.450, 2:5.45 or 5.35.");
+                      }
+                      const std::size_t frameLength = panel(upper).frameLength();
+                      const double samples =
+                          std::min(std::round(*seconds * static_cast<double>(rate)),
+                                   static_cast<double>(std::numeric_limits<int64_t>::max() / 1000));
+                      const auto sample = static_cast<int64_t>(samples);
+                      const std::size_t requested =
+                          static_cast<std::size_t>(sample) / std::max<std::size_t>(1, frameLength);
+                      std::string error;
+                      if (!applyFrameOperation([requested](Panel& p, std::string& e) {
+                              return p.gotoFrame(requested, e);
+                          },
+                                               upper, error)) {
+                          return std::optional<std::string>(error);
+                      }
+                      const Panel& moved = panel(upper);
+                      const std::string wanted = formatTimePosition(sample, rate);
+                      const std::string start = formatTimePosition(
+                          static_cast<int64_t>(moved.frameBegin() * moved.frameLength()), rate);
+                      setStatus("Go to " + wanted + ": frame " +
+                                std::to_string(moved.frameBegin()) + " starts at " + start + ".");
+                      redraw();
+                      if (moved.frameBegin() != requested) {
+                          showMessage("Goto Time Position",
+                                      "Requested time " + wanted + " (frame " +
+                                          std::to_string(requested) + ") was adjusted to frame " +
+                                          std::to_string(moved.frameBegin()) +
+                                          " to fit the available data.",
+                                      Gtk::MessageType::INFO);
+                      }
                       return std::optional<std::string>();
                   });
     }
@@ -4918,9 +4962,9 @@ private:
             static_cast<int64_t>(source.frameBegin() + source.visibleFrameCount()) *
             static_cast<int64_t>(source.frameLength());
         drawText(cr, layout.panel.x + 50.0 * charWidth, baseline,
-                 formatPanelTime(firstSample, sampleRate), fontSize, "#ffffff");
+                 formatTimePosition(firstSample, sampleRate), fontSize, "#ffffff");
         drawText(cr, layout.panel.x + 68.0 * charWidth, baseline,
-                 formatPanelTime(lastSample, sampleRate), fontSize, "#ffffff");
+                 formatTimePosition(lastSample, sampleRate), fontSize, "#ffffff");
 
         double fileX = layout.panel.x + 82.0 * charWidth;
         for (std::size_t slot = 0; slot < Panel::kMaxTracks; ++slot) {
@@ -5415,9 +5459,13 @@ private:
                           << ((totalMs / 1000) % 60) << '.' << std::setw(3) << (totalMs % 1000);
                     coordinateText_ = " (" + stamp.str() + ", " + std::to_string(hz) + " Hz)";
                 } else {
-                    // Waveform: sample index against amplitude, as it always was.
-                    coordinateText_ =
-                        " (" + std::to_string(xCoord) + ", " + std::to_string(yCoord) + ")";
+                    // Waveform: sample index against amplitude, as it always was,
+                    // then the time from the start of the file at the frame
+                    // header's rate.
+                    coordinateText_ = " (" + std::to_string(xCoord) + ", " +
+                                      std::to_string(yCoord) + ")  " +
+                                      formatTimePosition(static_cast<int64_t>(*sample),
+                                                         panelSampleRate(source));
                 }
             }
             updateStatusSegments();

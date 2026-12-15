@@ -2103,4 +2103,101 @@ std::string wavFormatError(const std::filesystem::path& path, const core::WaveIn
     return {};
 }
 
+/*****************************************************************************
+ * formatTimePosition
+ *
+ * Formats a sample index as hh:mm:ss.mmm for the frame header and the
+ * waveform hover readout.
+ *
+ *****************************************************************************/
+std::string formatTimePosition(int64_t samples, unsigned int sampleRate)
+{
+    if (sampleRate == 0U) {
+        sampleRate = 8000U;
+    }
+    if (samples < 0) {
+        samples = 0;
+    }
+    const int64_t totalMs = samples * 1000 / static_cast<int64_t>(sampleRate);
+    char buffer[48];
+    std::snprintf(buffer, sizeof(buffer), "%02lld:%02lld:%02lld.%03lld",
+                  static_cast<long long>(totalMs / 3600000),
+                  static_cast<long long>((totalMs / 60000) % 60),
+                  static_cast<long long>((totalMs / 1000) % 60),
+                  static_cast<long long>(totalMs % 1000));
+    return buffer;
+}
+
+/*****************************************************************************
+ * parseTimePosition
+ *
+ * Reads hh:mm:ss.mmm or a shortened form into seconds. Fields after the
+ * first must stay below 60 so a mistyped field is reported rather than
+ * silently carried over.
+ *
+ *****************************************************************************/
+std::optional<double> parseTimePosition(const std::string& text)
+{
+    const auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+    const auto isSpace = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+
+    std::size_t p = 0;
+    while (p < text.size() && isSpace(text[p])) {
+        ++p;
+    }
+
+    double fields[3] = {};
+    int count = 0;
+    bool hasFraction = false;
+    for (;;) {
+        if (count == 3) {
+            return std::nullopt;
+        }
+        double value = 0.0;
+        bool digits = false;
+        while (p < text.size() && isDigit(text[p])) {
+            value = value * 10.0 + (text[p] - '0');
+            digits = true;
+            ++p;
+        }
+        if (p < text.size() && text[p] == '.') {
+            ++p;
+            double scale = 0.1;
+            while (p < text.size() && isDigit(text[p])) {
+                value += (text[p] - '0') * scale;
+                scale *= 0.1;
+                digits = true;
+                ++p;
+            }
+            hasFraction = true;
+        }
+        if (!digits) {
+            return std::nullopt;
+        }
+        fields[count++] = value;
+        if (p >= text.size() || text[p] != ':') {
+            break;
+        }
+        if (hasFraction) {
+            return std::nullopt;
+        }
+        ++p;
+    }
+    while (p < text.size() && isSpace(text[p])) {
+        ++p;
+    }
+    if (p != text.size()) {
+        return std::nullopt;
+    }
+
+    double total = 0.0;
+    for (int i = 0; i < count; ++i) {
+        if (i > 0 && fields[i] >= 60.0) {
+            return std::nullopt;
+        }
+        total = total * 60.0 + fields[i];
+    }
+    return total;
+}
+
 } // namespace xsap
