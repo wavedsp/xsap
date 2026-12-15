@@ -1122,6 +1122,12 @@ private:
             .main-menu > menubutton > button {
                 min-height: 28px;
                 padding: 2px 8px;
+                color: #e7eef7;
+            }
+            .main-menu > menubutton > button:hover,
+            .main-menu > menubutton > button:checked {
+                background: #2b455c;
+                color: #ffffff;
             }
             .xsap-menu {
                 padding: 4px;
