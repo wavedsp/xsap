@@ -41,15 +41,21 @@ Ubuntu 24.04 is the baseline (the same packages work in WSLg):
 
 ```sh
 sudo apt update
-sudo apt install build-essential cmake libgtkmm-4.0-dev libpulse0 libasound2t64
+sudo apt install build-essential cmake pkg-config libgtkmm-4.0-dev libpulse0 libasound2t64
 ```
 
 ## Build
 
 ```sh
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build
+./build.sh
+```
+
+This configures, builds and runs the tests. `--clean` starts from scratch,
+`--no-test` skips the tests, `--install` also installs, and `-D` options are
+passed on to CMake. The same by hand:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ctest --test-dir build
 ```
 
 Run Xsap with a graphical Linux display (including WSLg):
